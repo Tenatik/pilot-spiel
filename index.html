@@ -141,39 +141,49 @@ function strip(a, from, to, side, width, color) {
           pointAt(a, e, side + width / 2), pointAt(a, d, side + width / 2)], color);
   }
 }
-// Flugweg in 3D: Tore vor dem Flugzeug und eine Linie durch ihre Mitte
-function line(a, b) {
-  let p = camera(a.x, a.y, a.z), q = camera(b.x, b.y, b.z);
-  const near = 2;
-  if (p[2] < near && q[2] < near) return;
-  if (p[2] < near || q[2] < near) {
-    if (p[2] < near) [p, q] = [q, p];
-    const t = (p[2] - near) / (p[2] - q[2]);
-    q = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, near];
-  }
-  g.beginPath();
-  g.moveTo(W / 2 + p[0] / p[2] * F, H / 2 - p[1] / p[2] * F);
-  g.lineTo(W / 2 + q[0] / q[2] * F, H / 2 - q[1] / q[2] * F);
-  g.stroke();
-}
+// Flugweg als Spur in 3D, mit Streifen, die auf das Flugzeug zulaufen
 function drawGuide() {
-  const path = guide(s).map(p => ({ ...p, z: p.z + 14 }));
-  g.strokeStyle = '#ff4fd8';
-  g.lineWidth = 2;
-  for (let i = path.length - 1; i >= 0; i--) {
-    const p = path[i], rx = Math.cos(p.psi) * 30, ry = -Math.sin(p.psi) * 30;
-    g.globalAlpha = Math.max(.12, 1 - i / 14);
-    const corner = (side, up) => ({ x: p.x + rx * side, y: p.y + ry * side, z: p.z + up * 14 });
-    const c = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
-    c.forEach((a, k) => line(a, c[(k + 1) % 4]));
-    if (i) line(path[i - 1], p);
+  const spacing = 50, phase = s.odo % 100;
+  const path = [{ x: s.x, y: s.y, z: s.h, psi: s.psi }, ...guide(s, spacing, 140)];
+  // etwas unter den Augen, damit man auf die Spur blickt
+  const edge = (p, side) => ({ x: p.x + Math.cos(p.psi) * side, y: p.y - Math.sin(p.psi) * side, z: Math.max(.3, p.z - 5) });
+  const between = (a, b, f) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, psi: b.psi });
+  const piece = (a, b, width, color) => poly([edge(a, -width), edge(b, -width), edge(b, width), edge(a, width)], color);
+  for (let i = path.length - 1; i > 0; i--) {
+    const a = path[i - 1], b = path[i], fade = Math.max(.15, 1 - i / path.length);
+    piece(a, b, 1.6, `rgba(255,79,216,${.55 * fade})`);
+    const from = ((i - 1) * spacing + phase) % 100 < 50 ? 0 : .5;
+    const start = Math.max(0, from - (phase % spacing) / spacing);
+    piece(between(a, b, start), between(a, b, Math.min(1, start + .4)), 0.5, `rgba(255,255,255,${.8 * fade})`);
   }
-  g.globalAlpha = 1;
+}
+
+// Windstreifen am Rand: je schneller, desto länger
+function drawStreaks() {
+  const k = Math.min(1, Math.max(0, (s.v - 30) / 200)) * (s.warp ? 2 : 1);
+  if (!k) return;
+  const time = performance.now() / 1000, reach = Math.hypot(W, H) / 2;
+  g.strokeStyle = `rgba(255,255,255,${Math.min(.6, .15 + .3 * k)})`;
+  g.lineWidth = 1.5;
+  g.beginPath();
+  for (let i = 0; i < 36; i++) {
+    const angle = hash(i, 21) * 2 * Math.PI, pos = (time * (.6 + 1.5 * k) + hash(i, 22)) % 1;
+    const r = reach * (.35 + .75 * pos * pos), len = 90 * k * pos;
+    g.moveTo(W / 2 + Math.cos(angle) * r, H / 2 + Math.sin(angle) * r);
+    g.lineTo(W / 2 + Math.cos(angle) * (r + len), H / 2 + Math.sin(angle) * (r + len));
+  }
+  g.stroke();
 }
 const FIELDS = ['#4c7a34', '#5b8a3a', '#6d8f3c', '#8a8a45', '#3f6a30', '#7b7040'];
 function drawView(outside) {
   g.save();
   g.clearRect(0, 0, W, H);
+  // bei hohem Tempo weiterer Blickwinkel
+  F = W * (.9 - .28 * Math.min(1, s.v / 220));
+  if (s.ground && s.v > 5) {
+    const shake = Math.min(3, s.v / 30);
+    g.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
+  }
   g.translate(W / 2, H / 2); g.rotate(-s.phi); g.translate(-W / 2, -H / 2);
   const horizon = H / 2 + F * Math.tan(s.theta), big = (W + H) * 3;
   const sky = g.createLinearGradient(0, horizon - H, 0, horizon);
@@ -199,6 +209,7 @@ function drawView(outside) {
   if (!outside) drawGuide();
   g.restore();
   if (outside) return;
+  drawStreaks();
 
   // Cockpitrahmen
   g.fillStyle = '#1b1f26';

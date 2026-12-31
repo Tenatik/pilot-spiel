@@ -57,7 +57,7 @@ function newFlight() {
   return {
     x: p.x, y: p.y, h: 0, v: 0, gamma: 0, theta: 0, phi: 0, psi: MUC.course,
     throttle: 0, gear: true, flaps: 1, brake: false,
-    ground: true, flown: false, stall: false, warp: false,
+    ground: true, flown: false, stall: false, odo: 0, warp: false,
     damage: [], result: null
   };
 }
@@ -229,6 +229,7 @@ function step(s, input, real) {
   while (left > 0 && !s.result) {
     const dt = Math.min(left, 0.02);
     physics(s, dt);
+    s.odo += s.v * dt;
     left -= dt;
   }
 }

@@ -99,6 +99,24 @@ function drawScenery() {
     });
   }
 
+  // Wolken
+  const sky = 1800, sx = Math.floor(s.x / sky), sy = Math.floor(s.y / sky);
+  for (let i = sx - 4; i <= sx + 4; i++) for (let j = sy - 4; j <= sy + 4; j++) {
+    if (hash(i + 77, j + 13) > .35) continue;
+    const x = (i + hash(i, j + 41)) * sky, y = (j + hash(i + 41, j)) * sky, z = 500 + 2900 * hash(j, i + 9);
+    add(x, y, dist => {
+      if (dist < 40) return;
+      for (let k = 0; k < 6; k++)
+        ball(x + (k - 2.5) * 60, y + (hash(i, k) - .5) * 150, z + hash(k, j) * 40, 60 + 40 * hash(i + k, j), 'rgba(255,255,255,.45)');
+    });
+  }
+
+  // Pfosten am Rand der Startbahnen
+  for (const a of [MUC, FRA]) for (let d = 0; d <= a.length; d += 60) for (const side of [-38, 38]) {
+    const p = pointAt(a, d, side);
+    if (Math.hypot(p.x - s.x, p.y - s.y) < 1500) add(p.x, p.y, () => block(p.x, p.y, .5, 3, ['#fff', '#ccc'], '#ff8a12'));
+  }
+
   for (const h of hillsNear(s.x, s.y, range + 4000)) add(h.x, h.y, () => drawHill(h));
 
   items.sort((a, b) => b.dist - a.dist).forEach(i => i.draw());
