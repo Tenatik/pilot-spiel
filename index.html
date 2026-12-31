@@ -23,7 +23,7 @@
   #brake.on{background:#b3261e}
   #stick{width:184px;background:#2a2f37;border-radius:50%;position:relative;align-self:center;height:184px}
   #knob{position:absolute;width:70px;height:70px;left:57px;top:57px;border-radius:50%;background:#e8e8e8;pointer-events:none}
-  #overlay{position:fixed;inset:0;background:rgba(5,10,20,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}
+  #overlay{position:fixed;inset:0;background:rgba(5,10,20,.7);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}
   #overlay button{flex:0;padding:16px 48px;font-size:20px;background:#1e7d43}
 </style>
 </head>
@@ -53,9 +53,10 @@
 </div>
 <script src="physics.js"></script>
 <script src="scenery.js"></script>
+<script src="crash.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let s = newFlight(), running = false, message = '', messageTime = 0;
+let s = newFlight(), crash = null, running = false, message = '', messageTime = 0;
 const input = { x: 0, y: 0 };
 
 // ---------- Bedienung ----------
@@ -92,7 +93,7 @@ $('flaps').addEventListener('pointerdown', () => {
   s.flaps = next;
 });
 $('start').addEventListener('click', () => {
-  s = newFlight(); running = true; shown = 0;
+  s = newFlight(); crash = null; running = true; shown = 0;
   $('overlay').style.display = 'none';
 });
 
@@ -170,7 +171,7 @@ function drawGuide() {
   g.globalAlpha = 1;
 }
 const FIELDS = ['#4c7a34', '#5b8a3a', '#6d8f3c', '#8a8a45', '#3f6a30', '#7b7040'];
-function drawView() {
+function drawView(outside) {
   g.save();
   g.clearRect(0, 0, W, H);
   g.translate(W / 2, H / 2); g.rotate(-s.phi); g.translate(-W / 2, -H / 2);
@@ -195,8 +196,9 @@ function drawView() {
     strip(a, 400, 460, -12, 8, '#fff'); strip(a, 400, 460, 12, 8, '#fff');
   }
   drawScenery();
-  drawGuide();
+  if (!outside) drawGuide();
   g.restore();
+  if (outside) return;
 
   // Cockpitrahmen
   g.fillStyle = '#1b1f26';
@@ -251,7 +253,8 @@ function frame(now) {
       $('text').textContent = [s.result.text, ...s.damage].join(' · ')
         + (s.result.type === 'ok' && s.sink < 1.5 ? ' Butterweiche Landung!' : '');
       $('start').textContent = 'Nochmal';
-      $('overlay').style.display = 'flex';
+      if (s.result.type === 'unfall') crash = { x: s.x, y: s.y, z: s.h, psi: s.psi, t: 0 };
+      else $('overlay').style.display = 'flex';
     }
   }
   $('speed').textContent = Math.round(s.v * 3.6);
@@ -265,7 +268,12 @@ function frame(now) {
   $('flaps').className = s.flaps ? 'on' : '';
   $('brake').className = s.brake ? 'on' : '';
   $('lever').style.bottom = `calc(${s.throttle} * (100% - 34px))`;
-  drawView();
+  if (crash) {
+    crash.t += dt;
+    drawCrash(crash);
+    // erst die Explosion zeigen, dann das Ergebnis
+    if (crash.t > 4) $('overlay').style.display = 'flex';
+  } else drawView();
   drawMap();
   requestAnimationFrame(frame);
 }
