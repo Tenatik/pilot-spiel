@@ -89,30 +89,16 @@ const ROUTE_LENGTH = ROUTE.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x -
 // Steigflug 6°, Reiseflug 3000 m, Sinkflug 3° bis zum Aufsetzpunkt
 const routeHeight = d => Math.max(0, Math.min(3000, (d - 2000) * Math.tan(6 * D), (ROUTE_LENGTH + 400 - d) * Math.tan(3 * D)));
 
-// Flugweg ab der aktuellen Position als Liste von Punkten {x, y, z}
-function guide(s, spacing = 250, count = 36) {
-  const missed = !s.ground && onRunway(FRA, s.x, s.y);
-  const goAround = missed && missed.along > 1500 && missed.along < 15000 && Math.abs(missed.side) < 3000;
-  const radius = s.ground ? 300 : Math.max(600, s.v * s.v / (9.81 * Math.tan(25 * D)));
-  let x = s.x, y = s.y, z = s.h, psi = s.psi;
-  const points = [];
-  const height = () => goAround ? 800 : routeHeight(progress(x, y));
-  let before = height();
-  for (let i = 0; i < count; i++) {
-    const d = progress(x, y);
-    // durchstarten: zurück zum Anflugpunkt
-    const target = goAround ? ROUTE[2] : routePoint(d + 2500);
-    const turn = Math.atan2(Math.sin(Math.atan2(target.x - x, target.y - y) - psi), Math.cos(Math.atan2(target.x - x, target.y - y) - psi));
-    psi += Math.max(-spacing / radius, Math.min(spacing / radius, turn));
-    x += spacing * Math.sin(psi);
-    y += spacing * Math.cos(psi);
-    // dem Höhenprofil folgen und Abweichungen allmählich ausgleichen
-    const want = height(), change = want - before + (before - z) * spacing / 700;
-    before = want;
-    z += Math.max(-spacing * Math.tan(5 * D), Math.min(spacing * Math.tan(7 * D), change));
-    points.push({ x, y, z: Math.max(0, z), psi });
-  }
-  return points;
+// Die Route von der Karte vor dem Flugzeug, mit Höhe, als Liste von Punkten {x, y, z, psi}
+function routeAhead(s, spacing = 50, count = 140) {
+  let from = progress(s.x, s.y);
+  // vorbeigeflogen: die Route wieder ab dem Anflugpunkt zeigen
+  const r = !s.ground && onRunway(FRA, s.x, s.y);
+  if (r && r.along > 1500 && r.along < 15000 && Math.abs(r.side) < 3000) from = progress(ROUTE[2].x, ROUTE[2].y);
+  return Array.from({ length: count + 1 }, (_, i) => {
+    const d = from + i * spacing, p = routePoint(d), q = routePoint(d + 1);
+    return { x: p.x, y: p.y, z: routeHeight(d), d, psi: Math.atan2(q.x - p.x, q.y - p.y) };
+  });
 }
 
 function zone(s) {
@@ -239,4 +225,4 @@ function step(s, input, real) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { D, MUC, FRA, ROUTE, newFlight, step, onRunway, pointAt, guide };
+if (typeof module !== 'undefined') module.exports = { D, MUC, FRA, ROUTE, newFlight, step, onRunway, pointAt, routeAhead };

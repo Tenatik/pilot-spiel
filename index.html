@@ -141,10 +141,12 @@ function strip(a, from, to, side, width, color) {
           pointAt(a, e, side + width / 2), pointAt(a, d, side + width / 2)], color);
   }
 }
-// Flugweg wie bei einer Drohne: dünne Linie mit Pfeilen, die vor dem Flugzeug liegen
+// Die Route im Blickfeld, wie bei einer Drohne: dünne Linie mit Pfeilen
 function drawGuide() {
-  const spacing = 50, gap = 150, phase = s.odo % gap;
-  const path = [{ x: s.x, y: s.y, z: s.h, psi: s.psi }, ...guide(s, spacing, 140)];
+  const spacing = 50, gap = 150;
+  const path = routeAhead(s, spacing, 140);
+  // Pfeile liegen fest in der Landschaft und kommen auf das Flugzeug zu
+  const phase = (gap - path[0].d % gap) % gap;
   // etwas unter den Augen, damit man auf die Spur blickt
   const at = (d, ahead, side) => {
     const i = Math.min(path.length - 2, Math.floor(d / spacing)), a = path[i], b = path[i + 1], f = d / spacing - i;
@@ -155,15 +157,19 @@ function drawGuide() {
       z: Math.max(.3, a.z + (b.z - a.z) * f - 5)
     };
   };
+  // in der Ferne breiter, sonst wird die Linie dünner als ein Pixel
+  const wide = d => { const p = at(d, 0, 0); return Math.max(1, Math.hypot(p.x - s.x, p.y - s.y) / 70); };
   const length = spacing * (path.length - 1);
   for (let d = length - spacing; d >= 0; d -= spacing) {
     const e = d + spacing;
-    poly([at(d, 0, -.5), at(e, 0, -.5), at(e, 0, .5), at(d, 0, .5)], `rgba(40,230,255,${Math.max(.15, 1 - d / length)})`);
+    const v = .5 * wide(d), w = .5 * wide(e);
+    poly([at(d, 0, -v), at(e, 0, -w), at(e, 0, w), at(d, 0, v)], `rgba(40,230,255,${Math.max(.7, 1 - d / length)})`);
   }
-  for (let d = length - gap + phase; d > 10; d -= gap) {
-    const color = `rgba(40,230,255,${Math.max(.2, 1 - d / length)})`;
-    for (const side of [-4, 4])
-      poly([at(d, 12, 0), at(d, 0, side), at(d, -4, side), at(d, 6, 0)], color);
+  for (let d = length - gap + phase; d >= 0; d -= gap) {
+    const color = `rgba(40,230,255,${Math.max(.8, 1 - d / length)})`;
+    const k = Math.sqrt(wide(d));
+    for (const side of [-4 * k, 4 * k])
+      poly([at(d, 12 * k, 0), at(d, 0, side), at(d, -4 * k, side), at(d, 6 * k, 0)], color);
   }
 }
 
