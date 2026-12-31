@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Pilot</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+  html,body{height:100%;overflow:hidden;background:#15181d;color:#fff;font-family:-apple-system,sans-serif}
+  body{position:fixed;inset:0;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+  #view{flex:1;min-height:0;width:100%}
+  #gauges{display:grid;grid-template-columns:repeat(5,1fr);text-align:center;background:#0b0d10;padding:4px 0}
+  #gauges small{display:block;font-size:10px;color:#8a94a3}
+  #gauges b{font-size:17px;color:#6f6;font-variant-numeric:tabular-nums}
+  #map{width:100%;height:17vh;background:#22361f}
+  #controls{display:flex;gap:10px;padding:8px;height:200px}
+  #throttle{width:64px;background:#2a2f37;border-radius:12px;position:relative}
+  #lever{position:absolute;left:4px;right:4px;height:34px;background:#e8e8e8;color:#000;border-radius:8px;text-align:center;line-height:34px;font-weight:700;font-size:13px;pointer-events:none}
+  #buttons{flex:1;display:flex;flex-direction:column;gap:8px}
+  button{flex:1;border:0;border-radius:12px;background:#2a2f37;color:#fff;font-size:13px;font-weight:700}
+  button.on{background:#1e7d43}
+  #brake.on{background:#b3261e}
+  #stick{width:184px;background:#2a2f37;border-radius:50%;position:relative;align-self:center;height:184px}
+  #knob{position:absolute;width:70px;height:70px;left:57px;top:57px;border-radius:50%;background:#e8e8e8;pointer-events:none}
+  #overlay{position:fixed;inset:0;background:rgba(5,10,20,.88);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center}
+  #overlay button{flex:0;padding:16px 48px;font-size:20px;background:#1e7d43}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="gauges">
+  <div><small>TEMPO km/h</small><b id="speed"></b></div>
+  <div><small>HÖHE m</small><b id="alt"></b></div>
+  <div><small>STEIGEN m/s</small><b id="climb"></b></div>
+  <div><small>KURS °</small><b id="course"></b></div>
+  <div><small>ZIEL km</small><b id="dist"></b></div>
+</div>
+<canvas id="map"></canvas>
+<div id="controls">
+  <div id="throttle"><div id="lever">GAS</div></div>
+  <div id="buttons">
+    <button id="gear"></button>
+    <button id="flaps"></button>
+    <button id="brake">BREMSE</button>
+  </div>
+  <div id="stick"><div id="knob"></div></div>
+</div>
+<div id="overlay">
+  <h1 id="title">✈️ München → Frankfurt</h1>
+  <p id="text">Bring deine Passagiere sicher ans Ziel.</p>
+  <button id="start">Start</button>
+</div>
+<script src="physics.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let s = newFlight(), running = false, message = '', messageTime = 0;
+const input = { x: 0, y: 0 };
+
+// ---------- Bedienung ----------
+function drag(el, move, release) {
+  el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); move(e); });
+  el.addEventListener('pointermove', e => { if (el.hasPointerCapture(e.pointerId)) move(e); });
+  if (release) ['pointerup', 'pointercancel'].forEach(n => el.addEventListener(n, release));
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+drag($('throttle'), e => {
+  const r = $('throttle').getBoundingClientRect();
+  s.throttle = clamp((r.bottom - e.clientY - 17) / (r.height - 34), 0, 1);
+});
+// wie im echten Flugzeug: Finger nach unten = ziehen = Nase hoch
+drag($('stick'), e => {
+  const r = $('stick').getBoundingClientRect();
+  let x = (e.clientX - r.left - r.width / 2) / 60, y = (e.clientY - r.top - r.height / 2) / 60;
+  const len = Math.max(1, Math.hypot(x, y));
+  input.x = x / len; input.y = y / len;
+  $('knob').style.transform = `translate(${input.x * 57}px,${input.y * 57}px)`;
+}, () => { input.x = input.y = 0; $('knob').style.transform = ''; });
+drag($('brake'), () => s.brake = true, () => s.brake = false);
+
+function warn(text) { message = text; messageTime = 2; }
+$('gear').addEventListener('pointerdown', () => {
+  if (s.ground) return;
+  if (!s.gear && s.v > 140) return warn('Zu schnell fürs Fahrwerk');
+  s.gear = !s.gear;
+});
+$('flaps').addEventListener('pointerdown', () => {
+  const next = (s.flaps + 1) % 3;
+  if (next > s.flaps && s.v > 130) return warn('Zu schnell für Klappen');
+  s.flaps = next;
+});
+$('start').addEventListener('click', () => {
+  s = newFlight(); running = true; shown = 0;
+  $('overlay').style.display = 'none';
+});
+
+// ---------- Blick aus dem Cockpit ----------
+const view = $('view'), g = view.getContext('2d');
+const map = $('map'), m = map.getContext('2d');
+let W, H, F;
+function size() {
+  for (const c of [view, map]) {
+    c.width = c.clientWidth * devicePixelRatio;
+    c.height = c.clientHeight * devicePixelRatio;
+    c.getContext('2d').setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  }
+  W = view.clientWidth; H = view.clientHeight; F = W * 0.9;
+}
+addEventListener('resize', size);
+
+function camera(x, y) {
+  const dx = x - s.x, dy = y - s.y, up = -(s.h + 4);
+  const f = dx * Math.sin(s.psi) + dy * Math.cos(s.psi);
+  const r = dx * Math.cos(s.psi) - dy * Math.sin(s.psi);
+  return [r, -f * Math.sin(s.theta) + up * Math.cos(s.theta), f * Math.cos(s.theta) + up * Math.sin(s.theta)];
+}
+function poly(points, color) {
+  const cam = points.map(p => camera(p.x, p.y)), out = [], near = 2;
+  cam.forEach((a, i) => {
+    const b = cam[(i + 1) % cam.length];
+    if (a[2] > near) out.push(a);
+    if ((a[2] > near) !== (b[2] > near)) {
+      const t = (near - a[2]) / (b[2] - a[2]);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, near]);
+    }
+  });
+  if (out.length < 3) return;
+  g.beginPath();
+  out.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](W / 2 + p[0] / p[2] * F, H / 2 - p[1] / p[2] * F));
+  g.fillStyle = color;
+  g.fill();
+}
+function strip(a, from, to, side, width, color) {
+  // in Stücken, damit das Abschneiden hinter der Kamera sauber bleibt
+  for (let d = from; d < to; d += 500) {
+    const e = Math.min(to, d + 500);
+    poly([pointAt(a, d, side - width / 2), pointAt(a, e, side - width / 2),
+          pointAt(a, e, side + width / 2), pointAt(a, d, side + width / 2)], color);
+  }
+}
+// Route als Band auf dem Boden, mit der Höhe breiter, damit man sie noch sieht
+function drawRoute() {
+  const half = Math.max(2, s.h * 0.015);
+  for (let i = 1; i < ROUTE.length; i++) {
+    const a = ROUTE[i - 1], b = ROUTE[i], len = Math.hypot(b.x - a.x, b.y - a.y);
+    const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+    const at = (d, side) => ({ x: a.x + ux * d + uy * side, y: a.y + uy * d - ux * side });
+    for (let d = 0; d < len; d += 500) {
+      const p = at(d, 0);
+      if (Math.hypot(p.x - s.x, p.y - s.y) > 40000) continue;
+      const e = Math.min(len, d + 500);
+      poly([at(d, -half), at(e, -half), at(e, half), at(d, half)], 'rgba(255,79,216,.75)');
+    }
+  }
+}
+const FIELDS = ['#4c7a34', '#5b8a3a', '#6d8f3c', '#8a8a45', '#3f6a30', '#7b7040'];
+function drawView() {
+  g.save();
+  g.clearRect(0, 0, W, H);
+  g.translate(W / 2, H / 2); g.rotate(-s.phi); g.translate(-W / 2, -H / 2);
+  const horizon = H / 2 + F * Math.tan(s.theta), big = (W + H) * 3;
+  const sky = g.createLinearGradient(0, horizon - H, 0, horizon);
+  sky.addColorStop(0, '#2b62b0'); sky.addColorStop(1, '#bcd9f2');
+  g.fillStyle = sky; g.fillRect(-big, -big, big * 2, big + horizon);
+  g.fillStyle = '#55753c'; g.fillRect(-big, horizon, big * 2, big);
+
+  const tile = s.h < 600 ? 300 : s.h < 2500 ? 900 : 2500;
+  const ix = Math.floor(s.x / tile), iy = Math.floor(s.y / tile);
+  for (let i = ix - 12; i <= ix + 12; i++) for (let j = iy - 12; j <= iy + 12; j++) {
+    const k = Math.abs((i * 73 + j * 179 + i * j * 7) % FIELDS.length);
+    poly([{ x: i * tile, y: j * tile }, { x: (i + .9) * tile, y: j * tile },
+          { x: (i + .9) * tile, y: (j + .9) * tile }, { x: i * tile, y: (j + .9) * tile }], FIELDS[k]);
+  }
+  for (const a of [MUC, FRA]) {
+    if (Math.hypot(a.x - s.x, a.y - s.y) > 40000) continue;
+    strip(a, -30, a.length, 0, a.width, '#3a3d42');
+    for (let side = -24; side <= 24; side += 8) strip(a, 0, 60, side, 4, '#fff');
+    for (let d = 150; d < a.length - 100; d += 120) strip(a, d, d + 50, 0, 2, '#fff');
+    strip(a, 400, 460, -12, 8, '#fff'); strip(a, 400, 460, 12, 8, '#fff');
+  }
+  drawRoute();
+  g.restore();
+
+  // Cockpitrahmen
+  g.fillStyle = '#1b1f26';
+  g.beginPath(); g.moveTo(0, H); g.lineTo(0, H - 34); g.quadraticCurveTo(W / 2, H - 70, W, H - 34); g.lineTo(W, H); g.fill();
+  g.strokeStyle = '#1b1f26'; g.lineWidth = 14; g.strokeRect(0, 0, W, H);
+  g.strokeStyle = '#ffd23f'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(W / 2 - 40, H / 2); g.lineTo(W / 2 - 12, H / 2); g.lineTo(W / 2, H / 2 + 9);
+  g.lineTo(W / 2 + 12, H / 2); g.lineTo(W / 2 + 40, H / 2); g.stroke();
+
+  g.textAlign = 'center'; g.font = 'bold 22px -apple-system';
+  if (s.stall && Math.floor(performance.now() / 250) % 2) { g.fillStyle = '#ff2a1f'; g.fillText('STALL', W / 2, 40); }
+  if (s.warp) { g.fillStyle = '#fff'; g.fillText('⏩ Zeitraffer', W / 2, 68); }
+  if (messageTime > 0) { g.fillStyle = '#ffd23f'; g.fillText(message, W / 2, 96); }
+}
+
+// ---------- Karte ----------
+function drawMap() {
+  const w = map.clientWidth, h = map.clientHeight;
+  const near = [MUC, FRA].find(a => Math.hypot(a.x - s.x, a.y - s.y) < 30000);
+  const scale = near ? h / 30000 : Math.min(w / 300000, h / 230000);
+  const cx = near ? s.x : (MUC.x + FRA.x) / 2, cy = near ? s.y : (MUC.y + FRA.y) / 2;
+  const X = x => w / 2 + (x - cx) * scale, Y = y => h / 2 - (y - cy) * scale;
+  m.clearRect(0, 0, w, h);
+  m.strokeStyle = '#ff4fd8'; m.lineWidth = 2;
+  m.beginPath(); ROUTE.forEach((p, i) => m[i ? 'lineTo' : 'moveTo'](X(p.x), Y(p.y))); m.stroke();
+  m.font = '11px -apple-system'; m.textAlign = 'center';
+  for (const a of [MUC, FRA]) {
+    const e = pointAt(a, a.length);
+    m.strokeStyle = m.fillStyle = '#fff'; m.lineWidth = 4;
+    m.beginPath(); m.moveTo(X(a.x), Y(a.y)); m.lineTo(X(e.x), Y(e.y)); m.stroke();
+    m.fillText(a.name, X(a.x), Y(a.y) + 16);
+  }
+  m.save(); m.translate(X(s.x), Y(s.y)); m.rotate(s.psi);
+  m.fillStyle = '#ffd23f';
+  m.beginPath(); m.moveTo(0, -10); m.lineTo(7, 8); m.lineTo(0, 4); m.lineTo(-7, 8); m.fill();
+  m.restore();
+}
+
+// ---------- Spielschleife ----------
+const TITLES = { ok: '🎉 Sicher gelandet!', schaden: '🔧 Kleiner Schaden', unfall: '💥 Unfall – Game over', zurueck: '↩️ Zurück am Start' };
+let last = performance.now(), shown = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (running) {
+    step(s, input, dt);
+    messageTime -= dt;
+    if (s.damage.length > shown) { shown = s.damage.length; warn('🔧 ' + s.damage[shown - 1]); }
+    if (s.result) {
+      running = false;
+      $('title').textContent = TITLES[s.result.type];
+      $('text').textContent = [s.result.text, ...s.damage].join(' · ')
+        + (s.result.type === 'ok' && s.sink < 1.5 ? ' Butterweiche Landung!' : '');
+      $('start').textContent = 'Nochmal';
+      $('overlay').style.display = 'flex';
+    }
+  }
+  $('speed').textContent = Math.round(s.v * 3.6);
+  $('alt').textContent = Math.round(s.h);
+  $('climb').textContent = (s.ground ? 0 : s.v * Math.sin(s.gamma)).toFixed(1);
+  $('course').textContent = String(Math.round((s.psi / D % 360 + 360) % 360)).padStart(3, '0');
+  $('dist').textContent = Math.round(Math.hypot(FRA.x - s.x, FRA.y - s.y) / 1000);
+  $('gear').textContent = 'FAHRWERK ' + (s.gear ? 'AUS' : 'EIN');
+  $('gear').className = s.gear ? 'on' : '';
+  $('flaps').textContent = 'KLAPPEN ' + s.flaps;
+  $('flaps').className = s.flaps ? 'on' : '';
+  $('brake').className = s.brake ? 'on' : '';
+  $('lever').style.bottom = `calc(${s.throttle} * (100% - 34px))`;
+  drawView();
+  drawMap();
+  requestAnimationFrame(frame);
+}
+size();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
