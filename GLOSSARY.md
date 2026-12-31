@@ -12,6 +12,10 @@ _Avoid_: Level, Runde
 Die vorgegebene Linie auf der Karte vom Startflughafen zum Zielflughafen.
 _Avoid_: Weg, Strecke
 
+**Flugweg**:
+Die Tore in der Luft, die von der aktuellen Position des Flugzeugs zurück auf die **Route** und in der richtigen Höhe zum Ziel führen.
+_Avoid_: Trajektorie, Navigation
+
 **Zeitraffer**:
 Der Abschnitt weit weg von beiden Flughäfen, in dem der **Flug** schneller vergeht.
 

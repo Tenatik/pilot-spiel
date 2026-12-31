@@ -29,6 +29,29 @@ function pointAt(a, along, side = 0) {
 }
 const ROUTE = [pointAt(MUC, 0), pointAt(MUC, 9000), pointAt(FRA, -22000), pointAt(FRA, 0)];
 
+// Pseudozufall 0..1: dieselbe Stelle sieht immer gleich aus
+function hash(i, j) {
+  const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+const HILL_CELL = 5000;
+function hillsNear(x, y, range) {
+  const hills = [], cx = Math.floor(x / HILL_CELL), cy = Math.floor(y / HILL_CELL), n = Math.ceil(range / HILL_CELL);
+  for (let i = cx - n; i <= cx + n; i++) for (let j = cy - n; j <= cy + n; j++) {
+    if (hash(i + 31, j - 17) > .16) continue;
+    const h = {
+      x: (i + .5) * HILL_CELL, y: (j + .5) * HILL_CELL,
+      radius: 1000 + 1200 * hash(i, j + 5), height: 120 + 280 * hash(i + 5, j)
+    };
+    // nicht in der Nähe der Flughäfen
+    if ([MUC, FRA].every(a => Math.hypot(h.x - a.x, h.y - a.y) > 14000)) hills.push(h);
+  }
+  return hills;
+}
+const hitsHill = s => hillsNear(s.x, s.y, HILL_CELL)
+  .some(h => s.h < h.height * (1 - Math.hypot(s.x - h.x, s.y - h.y) / h.radius));
+
 function newFlight() {
   const p = pointAt(MUC, 100);
   return {
@@ -37,6 +60,57 @@ function newFlight() {
     ground: true, flown: false, stall: false, warp: false,
     damage: [], result: null
   };
+}
+
+// Nächste Stelle auf der Route: wie viele Meter vom Start der Route entfernt
+function progress(x, y) {
+  let best = Infinity, result = 0, before = 0;
+  for (let i = 1; i < ROUTE.length; i++) {
+    const a = ROUTE[i - 1], dx = ROUTE[i].x - a.x, dy = ROUTE[i].y - a.y, len = Math.hypot(dx, dy);
+    // die letzte Strecke geht über die Landebahn weiter
+    const end = i === ROUTE.length - 1 ? 1 + 3000 / len : 1;
+    const t = Math.max(0, Math.min(end, ((x - a.x) * dx + (y - a.y) * dy) / (len * len)));
+    const dist = Math.hypot(x - a.x - t * dx, y - a.y - t * dy);
+    if (dist < best) { best = dist; result = before + t * len; }
+    before += len;
+  }
+  return result;
+}
+function routePoint(d) {
+  for (let i = 1; i < ROUTE.length; i++) {
+    const a = ROUTE[i - 1], b = ROUTE[i], len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (d <= len || i === ROUTE.length - 1) return { x: a.x + (b.x - a.x) * d / len, y: a.y + (b.y - a.y) * d / len };
+    d -= len;
+  }
+}
+const ROUTE_LENGTH = ROUTE.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - ROUTE[i].x, p.y - ROUTE[i].y), 0);
+// Steigflug 6°, Reiseflug 3000 m, Sinkflug 3° bis zum Aufsetzpunkt
+const routeHeight = d => Math.max(0, Math.min(3000, (d - 2000) * Math.tan(6 * D), (ROUTE_LENGTH + 400 - d) * Math.tan(3 * D)));
+
+// Flugweg ab der aktuellen Position als Liste von Punkten {x, y, z}
+function guide(s, spacing = 250, count = 36) {
+  const missed = !s.ground && onRunway(FRA, s.x, s.y);
+  const goAround = missed && missed.along > 1500 && missed.along < 15000 && Math.abs(missed.side) < 3000;
+  const radius = s.ground ? 300 : Math.max(600, s.v * s.v / (9.81 * Math.tan(25 * D)));
+  let x = s.x, y = s.y, z = s.h, psi = s.psi;
+  const points = [];
+  const height = () => goAround ? 800 : routeHeight(progress(x, y));
+  let before = height();
+  for (let i = 0; i < count; i++) {
+    const d = progress(x, y);
+    // durchstarten: zurück zum Anflugpunkt
+    const target = goAround ? ROUTE[2] : routePoint(d + 2500);
+    const turn = Math.atan2(Math.sin(Math.atan2(target.x - x, target.y - y) - psi), Math.cos(Math.atan2(target.x - x, target.y - y) - psi));
+    psi += Math.max(-spacing / radius, Math.min(spacing / radius, turn));
+    x += spacing * Math.sin(psi);
+    y += spacing * Math.cos(psi);
+    // dem Höhenprofil folgen und Abweichungen allmählich ausgleichen
+    const want = height(), change = want - before + (before - z) * spacing / 700;
+    before = want;
+    z += Math.max(-spacing * Math.tan(5 * D), Math.min(spacing * Math.tan(7 * D), change));
+    points.push({ x, y, z: Math.max(0, z), psi });
+  }
+  return points;
 }
 
 function zone(s) {
@@ -122,6 +196,7 @@ function physics(s, dt) {
 
   if (!s.ground) {
     s.h += s.v * Math.sin(s.gamma) * dt;
+    if (hitsHill(s)) return end(s, 'unfall', 'Gegen einen Hügel geflogen.');
     if (s.h <= 0) {
       s.h = 0;
       touchdown(s);
@@ -158,4 +233,4 @@ function step(s, input, real) {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { D, MUC, FRA, ROUTE, newFlight, step, onRunway, pointAt };
+if (typeof module !== 'undefined') module.exports = { D, MUC, FRA, ROUTE, newFlight, step, onRunway, pointAt, guide };

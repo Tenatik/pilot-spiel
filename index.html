@@ -52,6 +52,7 @@
   <button id="start">Start</button>
 </div>
 <script src="physics.js"></script>
+<script src="scenery.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 let s = newFlight(), running = false, message = '', messageTime = 0;
@@ -109,14 +110,14 @@ function size() {
 }
 addEventListener('resize', size);
 
-function camera(x, y) {
-  const dx = x - s.x, dy = y - s.y, up = -(s.h + 4);
+function camera(x, y, z = 0) {
+  const dx = x - s.x, dy = y - s.y, up = z - (s.h + 4);
   const f = dx * Math.sin(s.psi) + dy * Math.cos(s.psi);
   const r = dx * Math.cos(s.psi) - dy * Math.sin(s.psi);
   return [r, -f * Math.sin(s.theta) + up * Math.cos(s.theta), f * Math.cos(s.theta) + up * Math.sin(s.theta)];
 }
 function poly(points, color) {
-  const cam = points.map(p => camera(p.x, p.y)), out = [], near = 2;
+  const cam = points.map(p => camera(p.x, p.y, p.z)), out = [], near = 2;
   cam.forEach((a, i) => {
     const b = cam[(i + 1) % cam.length];
     if (a[2] > near) out.push(a);
@@ -139,20 +140,34 @@ function strip(a, from, to, side, width, color) {
           pointAt(a, e, side + width / 2), pointAt(a, d, side + width / 2)], color);
   }
 }
-// Route als Band auf dem Boden, mit der Höhe breiter, damit man sie noch sieht
-function drawRoute() {
-  const half = Math.max(2, s.h * 0.015);
-  for (let i = 1; i < ROUTE.length; i++) {
-    const a = ROUTE[i - 1], b = ROUTE[i], len = Math.hypot(b.x - a.x, b.y - a.y);
-    const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
-    const at = (d, side) => ({ x: a.x + ux * d + uy * side, y: a.y + uy * d - ux * side });
-    for (let d = 0; d < len; d += 500) {
-      const p = at(d, 0);
-      if (Math.hypot(p.x - s.x, p.y - s.y) > 40000) continue;
-      const e = Math.min(len, d + 500);
-      poly([at(d, -half), at(e, -half), at(e, half), at(d, half)], 'rgba(255,79,216,.75)');
-    }
+// Flugweg in 3D: Tore vor dem Flugzeug und eine Linie durch ihre Mitte
+function line(a, b) {
+  let p = camera(a.x, a.y, a.z), q = camera(b.x, b.y, b.z);
+  const near = 2;
+  if (p[2] < near && q[2] < near) return;
+  if (p[2] < near || q[2] < near) {
+    if (p[2] < near) [p, q] = [q, p];
+    const t = (p[2] - near) / (p[2] - q[2]);
+    q = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, near];
   }
+  g.beginPath();
+  g.moveTo(W / 2 + p[0] / p[2] * F, H / 2 - p[1] / p[2] * F);
+  g.lineTo(W / 2 + q[0] / q[2] * F, H / 2 - q[1] / q[2] * F);
+  g.stroke();
+}
+function drawGuide() {
+  const path = guide(s).map(p => ({ ...p, z: p.z + 14 }));
+  g.strokeStyle = '#ff4fd8';
+  g.lineWidth = 2;
+  for (let i = path.length - 1; i >= 0; i--) {
+    const p = path[i], rx = Math.cos(p.psi) * 30, ry = -Math.sin(p.psi) * 30;
+    g.globalAlpha = Math.max(.12, 1 - i / 14);
+    const corner = (side, up) => ({ x: p.x + rx * side, y: p.y + ry * side, z: p.z + up * 14 });
+    const c = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+    c.forEach((a, k) => line(a, c[(k + 1) % 4]));
+    if (i) line(path[i - 1], p);
+  }
+  g.globalAlpha = 1;
 }
 const FIELDS = ['#4c7a34', '#5b8a3a', '#6d8f3c', '#8a8a45', '#3f6a30', '#7b7040'];
 function drawView() {
@@ -179,7 +194,8 @@ function drawView() {
     for (let d = 150; d < a.length - 100; d += 120) strip(a, d, d + 50, 0, 2, '#fff');
     strip(a, 400, 460, -12, 8, '#fff'); strip(a, 400, 460, 12, 8, '#fff');
   }
-  drawRoute();
+  drawScenery();
+  drawGuide();
   g.restore();
 
   // Cockpitrahmen
