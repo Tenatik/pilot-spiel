@@ -141,21 +141,44 @@ function strip(a, from, to, side, width, color) {
           pointAt(a, e, side + width / 2), pointAt(a, d, side + width / 2)], color);
   }
 }
-// Flugweg als Spur in 3D, mit Streifen, die auf das Flugzeug zulaufen
+// Flugweg wie bei einer Drohne: dünne Linie mit Pfeilen, die vor dem Flugzeug liegen
 function drawGuide() {
-  const spacing = 50, phase = s.odo % 100;
+  const spacing = 50, gap = 150, phase = s.odo % gap;
   const path = [{ x: s.x, y: s.y, z: s.h, psi: s.psi }, ...guide(s, spacing, 140)];
   // etwas unter den Augen, damit man auf die Spur blickt
-  const edge = (p, side) => ({ x: p.x + Math.cos(p.psi) * side, y: p.y - Math.sin(p.psi) * side, z: Math.max(.3, p.z - 5) });
-  const between = (a, b, f) => ({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, psi: b.psi });
-  const piece = (a, b, width, color) => poly([edge(a, -width), edge(b, -width), edge(b, width), edge(a, width)], color);
-  for (let i = path.length - 1; i > 0; i--) {
-    const a = path[i - 1], b = path[i], fade = Math.max(.15, 1 - i / path.length);
-    piece(a, b, 1.6, `rgba(255,79,216,${.55 * fade})`);
-    const from = ((i - 1) * spacing + phase) % 100 < 50 ? 0 : .5;
-    const start = Math.max(0, from - (phase % spacing) / spacing);
-    piece(between(a, b, start), between(a, b, Math.min(1, start + .4)), 0.5, `rgba(255,255,255,${.8 * fade})`);
+  const at = (d, ahead, side) => {
+    const i = Math.min(path.length - 2, Math.floor(d / spacing)), a = path[i], b = path[i + 1], f = d / spacing - i;
+    const x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f;
+    return {
+      x: x + Math.sin(b.psi) * ahead + Math.cos(b.psi) * side,
+      y: y + Math.cos(b.psi) * ahead - Math.sin(b.psi) * side,
+      z: Math.max(.3, a.z + (b.z - a.z) * f - 5)
+    };
+  };
+  const length = spacing * (path.length - 1);
+  for (let d = length - spacing; d >= 0; d -= spacing) {
+    const e = d + spacing;
+    poly([at(d, 0, -.5), at(e, 0, -.5), at(e, 0, .5), at(d, 0, .5)], `rgba(40,230,255,${Math.max(.15, 1 - d / length)})`);
   }
+  for (let d = length - gap + phase; d > 10; d -= gap) {
+    const color = `rgba(40,230,255,${Math.max(.2, 1 - d / length)})`;
+    for (const side of [-4, 4])
+      poly([at(d, 12, 0), at(d, 0, side), at(d, -4, side), at(d, 6, 0)], color);
+  }
+}
+
+// Zielmarke über Frankfurt, auch aus der Ferne sichtbar
+function drawTarget() {
+  const p = screenPoint(FRA.x, FRA.y, 0);
+  if (!p) return;
+  const x = p.x, y = p.y - 30;
+  g.strokeStyle = g.fillStyle = '#28e6ff';
+  g.lineWidth = 2;
+  g.beginPath(); g.moveTo(x, p.y); g.lineTo(x, y + 9);
+  g.moveTo(x, y - 9); g.lineTo(x + 9, y); g.lineTo(x, y + 9); g.lineTo(x - 9, y); g.closePath();
+  g.stroke();
+  g.textAlign = 'center'; g.font = 'bold 13px -apple-system';
+  g.fillText(`Frankfurt ${Math.round(Math.hypot(FRA.x - s.x, FRA.y - s.y) / 1000)} km`, x, y - 16);
 }
 
 // Windstreifen am Rand: je schneller, desto länger
@@ -181,7 +204,7 @@ function drawView(outside) {
   // bei hohem Tempo weiterer Blickwinkel
   F = W * (.9 - .28 * Math.min(1, s.v / 220));
   if (s.ground && s.v > 5) {
-    const shake = Math.min(3, s.v / 30);
+    const shake = Math.min(5, s.v / 18);
     g.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
   }
   g.translate(W / 2, H / 2); g.rotate(-s.phi); g.translate(-W / 2, -H / 2);
@@ -206,7 +229,7 @@ function drawView(outside) {
     strip(a, 400, 460, -12, 8, '#fff'); strip(a, 400, 460, 12, 8, '#fff');
   }
   drawScenery();
-  if (!outside) drawGuide();
+  if (!outside) { drawGuide(); drawTarget(); }
   g.restore();
   if (outside) return;
   drawStreaks();
@@ -233,7 +256,7 @@ function drawMap() {
   const cx = near ? s.x : (MUC.x + FRA.x) / 2, cy = near ? s.y : (MUC.y + FRA.y) / 2;
   const X = x => w / 2 + (x - cx) * scale, Y = y => h / 2 - (y - cy) * scale;
   m.clearRect(0, 0, w, h);
-  m.strokeStyle = '#ff4fd8'; m.lineWidth = 2;
+  m.strokeStyle = '#28e6ff'; m.lineWidth = 2;
   m.beginPath(); ROUTE.forEach((p, i) => m[i ? 'lineTo' : 'moveTo'](X(p.x), Y(p.y))); m.stroke();
   m.font = '11px -apple-system'; m.textAlign = 'center';
   for (const a of [MUC, FRA]) {

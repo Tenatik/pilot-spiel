@@ -4,6 +4,8 @@ const D = Math.PI / 180;
 // Zahlen zum Ausprobieren
 const PLANE = { mass: 65000, wing: 122, thrust: 340000, stall: 15 * D };
 const WARP = 12;
+// Arcade-Tempo: so viel schneller als echt läuft das Spiel, kurz vor dem Boden etwas langsamer
+const PACE = 2.2, LANDING_PACE = 1.5;
 
 function airport(name, lat, lon, course) {
   return {
@@ -137,10 +139,10 @@ function touchdown(s) {
   const sink = -s.v * Math.sin(s.gamma), z = zone(s);
   if (!s.gear) return end(s, 'unfall', 'Ohne Fahrwerk gelandet!');
   if (!z) return end(s, 'unfall', 'Abseits vom Flughafen auf den Boden geprallt.');
-  if (sink > 6) return end(s, 'unfall', 'Viel zu hart aufgeschlagen.');
-  if (Math.abs(s.phi) > 12 * D) return end(s, 'unfall', 'Mit dem Flügel den Boden berührt.');
+  if (sink > 9) return end(s, 'unfall', 'Viel zu hart aufgeschlagen.');
+  if (Math.abs(s.phi) > 20 * D) return end(s, 'unfall', 'Mit dem Flügel den Boden berührt.');
   if (s.theta < -3 * D) return end(s, 'unfall', 'Mit der Nase zuerst aufgeschlagen.');
-  if (sink > 3) damage(s, 'Zu hart aufgesetzt');
+  if (sink > 5) damage(s, 'Zu hart aufgesetzt');
   if (!z.paved) damage(s, 'Neben der Landebahn aufgesetzt');
   s.sink = sink;
 }
@@ -150,14 +152,16 @@ function touchdown(s) {
 function steer(s, input, real) {
   if (s.ground) {
     const grip = Math.min(s.v / 8, 1) * Math.min(1, 25 / Math.max(s.v, 1));
-    s.psi += input.x * 12 * D * grip * real;
-    s.theta += input.y * 4 * D * real * Math.min(1, s.v / 50);
-    if (input.y <= 0.05) s.theta -= 2 * D * real;
+    s.psi += input.x * 18 * D * grip * real;
+    s.theta += input.y * 9 * D * real * Math.min(1, s.v / 50);
+    if (input.y <= 0.05) s.theta -= 4 * D * real;
     s.theta = Math.max(0, Math.min(13 * D, s.theta));
     s.phi = 0;
   } else {
-    s.phi = Math.max(-45 * D, Math.min(45 * D, s.phi + input.x * 15 * D * real));
-    s.theta = Math.max(-20 * D, Math.min(25 * D, s.theta + input.y * 4 * D * real));
+    s.phi = Math.max(-45 * D, Math.min(45 * D, s.phi + input.x * 40 * D * real));
+    // losgelassen richtet sich das Flugzeug wieder gerade
+    if (Math.abs(input.x) < .1) s.phi -= Math.sign(s.phi) * Math.min(Math.abs(s.phi), 30 * D * real);
+    s.theta = Math.max(-20 * D, Math.min(25 * D, s.theta + input.y * 9 * D * real));
   }
 }
 
@@ -225,7 +229,8 @@ function step(s, input, real) {
   s.warp = !s.ground && far && !approach && s.h > 1000 && !s.stall
     && Math.abs(s.phi) < 10 * D && Math.abs(s.gamma) < 8 * D;
   steer(s, input, real);
-  let left = real * (s.warp ? WARP : 1);
+  const landing = !s.ground && s.h < 150 && s.gamma < 0;
+  let left = real * (s.warp ? WARP : landing ? LANDING_PACE : PACE);
   while (left > 0 && !s.result) {
     const dt = Math.min(left, 0.02);
     physics(s, dt);
